@@ -24,11 +24,11 @@ CONFIG_NAME = "config.json"
 # 默认配置模板：类 JSON 结构 + # 行尾注释；最后一段为「替换方块」
 DEFAULT_CONFIG_JSON = '''{
   "Settings": {
-    "enable_version_bypass": true,              # 版本绕行：让 1.21.x / 1.26.x 旧版客户端连进来
+    "enable_version_bypass": true,              # 版本绕行：让 1.20.x(beta) / 1.21.x / 1.26.x 旧版客户端连进来
     "enable_join_announcement": true,           # 进服通报：玩家进服时全服广播真实版本
     "announcement_template": "[{name}]该玩家是[{version}]，欢迎你加入服务器！",  # 通报模板，占位符 {name} 玩家名 / {version} 版本
-    "allowed_protocols": [685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975, 1001, 2168, 2169, 2193, 2225],  # 协议号白名单：只放行这些客户端
-    "max_protocol_diff": 1540,                  # 协议号差值兜底，主判定以上方白名单为准
+    "allowed_protocols": [589, 594, 618, 622, 630, 649, 662, 671, 685, 686, 712, 729, 748, 766, 776, 786, 800, 818, 819, 827, 844, 859, 860, 898, 924, 944, 975, 1001, 2168, 2169, 2193, 2225],  # 协议号白名单：1.20.x(beta)+1.21.x+1.26.x
+    "max_protocol_diff": 1700,                  # 协议号差值兜底(覆盖 1.20.0~1.26.x)，主判定以上方白名单为准
     "enable_translation": true,                 # 游戏包跨版本翻译：让双方看得懂
     "enable_deep_translation": true,            # 1.21.x 跨大版本逐包深度翻译
     "strict": false,                            # 严格模式：翻译失败时阻断包（谨慎开启）
