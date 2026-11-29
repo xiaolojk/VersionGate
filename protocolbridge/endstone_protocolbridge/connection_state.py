@@ -28,7 +28,12 @@ ViaVersion 的做法：每个 UserConnection 挂一套 Storable，跨包保存�
 from __future__ import annotations
 
 import threading
+from collections import OrderedDict
 from typing import Any, Dict, Optional
+
+# 连接状态表容量上限：正常玩家数远低于此值；作为「PlayerQuitEvent 未触发」
+# （异常掉线/服务端版本差异）时的兜底，防止连接状态无限增长导致内存泄漏。
+MAX_TRACKED_CONNECTIONS = 512
 
 
 # 物品/方块描述符在各版本的类名差异（已由 bedrock-protocol 实测确认）
@@ -98,8 +103,10 @@ class ConnectionState:
 class ConnectionStateRegistry:
     """按 (address, sub_client_id) 管理所有玩家连接的 ConnectionState。"""
 
-    def __init__(self):
-        self._states: Dict[tuple, ConnectionState] = {}
+    def __init__(self, max_connections: int = MAX_TRACKED_CONNECTIONS):
+        # 用 OrderedDict 维护插入序，超限时淘汰最久未更新的连接。
+        self._states: "OrderedDict[tuple, ConnectionState]" = OrderedDict()
+        self._max = int(max_connections) if max_connections and max_connections > 0 else MAX_TRACKED_CONNECTIONS
         self._lock = threading.Lock()
 
     @staticmethod
@@ -116,10 +123,18 @@ class ConnectionStateRegistry:
         k = self.key(address, sub_client_id)
         with self._lock:
             st = self._states.get(k)
-            if st is None and create:
+            if st is not None:
+                # 命中即刷新到最新，配合 LRU 淘汰长期不活跃的连接
+                self._states.move_to_end(k)
+                return st
+            if create:
                 st = ConnectionState(client_protocol or 0)
+                if len(self._states) >= self._max:
+                    # 淘汰最久未访问的一条，保证状态表有界
+                    self._states.popitem(last=False)
                 self._states[k] = st
-            return st
+                return st
+            return None
 
     def remove(self, address, sub_client_id: int = 0) -> None:
         k = self.key(address, sub_client_id)

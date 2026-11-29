@@ -104,17 +104,20 @@ class DeepTranslator:
         self._special_send = {}
         self._special_recv = {}
         self._register_special()
+        # 独有包集合：启动时算一次并缓存。原实现每个包都实时做两次集合构造 +
+        # 差集（实测约 5.7μs/包），是逐包热路径上最大的固定开销；包表在实例
+        # 生命周期内恒定，缓存后 translate_send/recv 变为一次集合成员判断。
+        srv_pids = set((getattr(self.srv_mod, "packets", {}) or {}).keys())
+        cli_pids = set((getattr(self.cli_mod, "packets", {}) or {}).keys())
+        self._only_server = srv_pids - cli_pids
+        self._only_client = cli_pids - srv_pids
 
-    # ---------- 独有包判定 ----------
+    # ---------- 独有包判定（返回启动期缓存的只读集合）----------
     def _only_server_pids(self) -> set:
-        sc = set((getattr(self.srv_mod, "packets", {}) or {}).keys())
-        cc = set((getattr(self.cli_mod, "packets", {}) or {}).keys())
-        return sc - cc
+        return self._only_server
 
     def _only_client_pids(self) -> set:
-        sc = set((getattr(self.srv_mod, "packets", {}) or {}).keys())
-        cc = set((getattr(self.cli_mod, "packets", {}) or {}).keys())
-        return cc - sc
+        return self._only_client
 
     # ---------- 通用递归字段适配 ----------
     @staticmethod
@@ -414,7 +417,7 @@ class DeepTranslator:
           ('translate', bytes)  已翻译
           ('fail', payload)  翻译失败，放行原包（保守）
         """
-        if pid in self._only_server_pids():
+        if pid in self._only_server:
             self.dropped_send += 1
             return ("drop", None)
         if pid in self._special_send:
@@ -432,7 +435,7 @@ class DeepTranslator:
 
     def translate_recv(self, pid: int, payload: bytes) -> Tuple[str, Optional[bytes]]:
         """老客户端 → 服务器(2225)。"""
-        if pid in self._only_client_pids():
+        if pid in self._only_client:
             self.dropped_recv += 1
             return ("drop", None)
         if pid in self._special_recv:

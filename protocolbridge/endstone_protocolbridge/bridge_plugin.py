@@ -32,6 +32,11 @@ from endstone import ColorFormat
 from endstone.event import event_handler, PacketReceiveEvent, PacketSendEvent, PlayerJoinEvent
 from endstone.plugin import Plugin
 
+# 兼容性：PlayerQuitEvent 在部分 Endstone 版本/测试 mock 中不存在。
+# 用 getattr 安全获取，缺失时退化为「仅靠容量上限」兜底清理，绝不让导入失败。
+import endstone.event as _ev_mod
+PlayerQuitEvent = getattr(_ev_mod, "PlayerQuitEvent", None)
+
 try:
     from .protocol_bridge import ProtocolBridgeCore, SUPPORTED_PROTOCOLS, _packet_class, _module
     from .version_gate import VersionGateConfig, FOLDER_NAME
@@ -69,6 +74,20 @@ _HANDSHAKE_PIDS = (PID_LOGIN, PID_REQUEST_NETWORK_SETTINGS)
 _S32BE = struct.Struct(">i")
 _UNPACK_S32BE = _S32BE.unpack_from
 _PACK_S32BE = _S32BE.pack
+
+
+def _as_bytes(payload):
+    """把 Endstone 可能给出的 bytes/bytearray/memoryview 统一成 bytes。
+
+    兼容性：不同 Endstone 版本对 event.payload 的类型暴露不一致；bytearray
+    与 bytes 拼接会抛 TypeError（_rewrite 里 cached + payload[4:]）。在事件
+    入口规范化一次，下游全部拿到 bytes，避免版本差异导致的偶发崩溃。
+    """
+    if isinstance(payload, bytes):
+        return payload
+    if isinstance(payload, (bytearray, memoryview)):
+        return bytes(payload)
+    return None
 
 _REWRITE_CACHE_MAX = 128
 _MISS = object()
@@ -306,8 +325,11 @@ class ProtocolBridgePlugin(Plugin):
                     except Exception as e:
                         self.logger.warning("深度翻译器初始化失败 协议%d: %s" % (proto, e))
 
-        # 每个地址/subclient 对应的客户端真实协议号（从登录包记录，供翻译用）
+        # 每个地址/subclient 对应的客户端真实协议号（从登录包记录，供翻译用）。
+        # 用普通 dict + 容量上限兜底：正常由 PlayerQuitEvent 清理，异常掉线时
+        # 超过上限就批量淘汰最旧条目，防止长期运行内存无限增长。
         self._client_proto: dict = {}
+        self._client_proto_max = 512
         self._proto_lock = threading.Lock()
 
         # 连接级状态（借鉴 ViaVersion Storable）：追踪每个玩家的 StartGame registry 上下文
@@ -324,7 +346,7 @@ class ProtocolBridgePlugin(Plugin):
         remap_state = ("启用(%d条映射,兜底id=%d)" % (len(self._item_id_map), self._fallback_item_id)) \
             if self._enable_item_remap else "关闭"
         self.logger.info(
-            "ProtocolBridge v3.2.0 已启用（握手准入+深度包翻译+VersionGate物品替换+防空气，无需 v1.x）| "
+            "ProtocolBridge v3.2.1 已启用（握手准入+深度包翻译+VersionGate物品替换+防空气，无需 v1.x）| "
             "服务器协议=%d | MC版本=%s | 协议号改写=%s | 进服通报=%s | 包翻译=%s | "
             "物品名替换=%s | 方块替换/防空气=%s | 白名单(1.21.x+1.26.x)=[%s]"
             % (self._server_protocol, self._minecraft_version,
@@ -453,7 +475,7 @@ class ProtocolBridgePlugin(Plugin):
 
     def _record_client_proto(self, event) -> None:
         """从登录/网络设置包记录客户端真实协议号（改写前读取）。"""
-        payload = event.payload
+        payload = _as_bytes(event.payload)
         if not payload or len(payload) < 4:
             return
         try:
@@ -462,7 +484,12 @@ class ProtocolBridgePlugin(Plugin):
             return
         if 0 < proto < 100000:
             with self._proto_lock:
-                self._client_proto[self._addr_key(event)] = proto
+                key = self._addr_key(event)
+                if key not in self._client_proto and len(self._client_proto) >= self._client_proto_max:
+                    # 异常掉线未触发 quit 时的兜底：淘汰最旧的一批（dict 保序）
+                    for old in list(self._client_proto)[:64]:
+                        self._client_proto.pop(old, None)
+                self._client_proto[key] = proto
 
     def _client_proto_for(self, event) -> int:
         with self._proto_lock:
@@ -477,12 +504,19 @@ class ProtocolBridgePlugin(Plugin):
             cls = _packet_class(self._server_protocol, 11)
             if cls is None:
                 return
-            obj = _module(self._server_protocol).decode(cls, bytes(event.payload))
+            raw = _as_bytes(event.payload)
+            if raw is None:
+                return
+            obj = _module(self._server_protocol).decode(cls, raw)
             fields = {}
             for k in CONTEXT_FIELDS:
                 try:
                     v = getattr(obj, k)
-                    fields[k] = getattr(v, "value", v) if hasattr(v, "value") else v
+                    # nanobind enum 的 value 可能仍是包装对象，再取一层标量化
+                    val = getattr(v, "value", v) if hasattr(v, "value") else v
+                    if hasattr(val, "value") and not isinstance(val, (list, tuple, dict, str, bytes)):
+                        val = val.value
+                    fields[k] = val
                 except Exception:
                     pass
             st.on_start_game(fields)
@@ -521,7 +555,7 @@ class ProtocolBridgePlugin(Plugin):
     @event_handler
     def on_packet_receive(self, event: PacketReceiveEvent) -> None:
         pid = event.packet_id
-        payload = event.payload
+        payload = _as_bytes(event.payload)
         if not payload:
             return
 
@@ -588,7 +622,7 @@ class ProtocolBridgePlugin(Plugin):
         if client_proto == self._server_protocol:
             return
         pid = event.packet_id
-        payload = event.payload
+        payload = _as_bytes(event.payload)
         if not payload:
             return
         # ---- 连接级状态：捕获 StartGame(pid=11) 下发的 registry 上下文 ----
@@ -646,3 +680,23 @@ class ProtocolBridgePlugin(Plugin):
 
         self.server.broadcast_message(self._msg_prefix + message + self._msg_suffix)
         self.logger.info("进服通报: %s (版本 %s)" % (name, version))
+
+    # ================= 连接清理（防止状态表无限增长） =================
+    def _cleanup_connection(self, event) -> None:
+        """玩家退出时清除其客户端协议号与连接级状态。"""
+        try:
+            key = self._addr_key(event)
+            with self._proto_lock:
+                self._client_proto.pop(key, None)
+            sub_id = getattr(event, "sub_client_id", 0)
+            self._connections.remove(getattr(event, "address", None), sub_id)
+            if self._debug:
+                self.logger.info("连接状态已清理: %s" % (key,))
+        except Exception as e:
+            if self._debug:
+                self.logger.warning("连接清理跳过: %s" % e)
+
+    if PlayerQuitEvent is not None:
+        @event_handler
+        def on_player_quit(self, event) -> None:
+            self._cleanup_connection(event)
