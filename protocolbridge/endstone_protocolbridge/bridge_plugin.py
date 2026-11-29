@@ -50,6 +50,14 @@ except ImportError:  # 兼容直接运行/测试
     from connection_state import ConnectionStateRegistry, CONTEXT_FIELDS
     from json_config import ensure_config_json, load_config_json, CONFIG_NAME
 
+def _plugin_version() -> str:
+    """从发行包元数据读取版本号；读不到时回退到内置版本。"""
+    try:
+        import importlib.metadata as _md
+        return _md.version("endstone_protocolbridge")
+    except Exception:
+        return "3.2.3"
+
 # 1.21.x 与 1.26.x 的分界：924 是 1.26.0，以下都是 1.21.x
 # 走深度翻译的最大客户端协议号（含）。924=1.26.0 与 2225 的方块描述符/物品
 # 嵌套结构差异大，浅字段复制会把 BlockPos.y 算错、物品描述符整体赋值失败；
@@ -346,10 +354,10 @@ class ProtocolBridgePlugin(Plugin):
         remap_state = ("启用(%d条映射,兜底id=%d)" % (len(self._item_id_map), self._fallback_item_id)) \
             if self._enable_item_remap else "关闭"
         self.logger.info(
-            "ProtocolBridge v3.2.1 已启用（握手准入+深度包翻译+VersionGate物品替换+防空气，无需 v1.x）| "
+            "ProtocolBridge v%s 已启用（握手准入+深度包翻译+VersionGate物品替换+防空气，无需 v1.x）| "
             "服务器协议=%d | MC版本=%s | 协议号改写=%s | 进服通报=%s | 包翻译=%s | "
             "物品名替换=%s | 方块替换/防空气=%s | 白名单(1.21.x+1.26.x)=[%s]"
-            % (self._server_protocol, self._minecraft_version,
+            % (_plugin_version(), self._server_protocol, self._minecraft_version,
                self._bypass_enabled, self._announce_enabled, self._translation_enabled,
                vg_state, remap_state, whitelist)
         )
