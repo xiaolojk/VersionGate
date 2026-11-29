@@ -114,6 +114,15 @@ PROTOCOL_VERSIONS = {
     975:  "26.20~26.23",
     944:  "26.10~26.13",
     924:  "1.26.0~26.3",
+    # ---- 1.20.x（beta 实验性兼容：仅握手协议号改写，不含逐包深度翻译）----
+    671:  "1.20.80~1.20.81",
+    662:  "1.20.71",
+    649:  "1.20.60~1.20.61",
+    630:  "1.20.50",
+    622:  "1.20.40",
+    618:  "1.20.30",
+    594:  "1.20.10~1.20.15",
+    589:  "1.20.0",
     # ---- 1.21.x ----
     898:  "1.21.130~1.21.132",
     860:  "1.21.124",
@@ -137,6 +146,9 @@ PROTOCOL_126X = PROTOCOL_VERSIONS
 
 # 默认白名单：1.21.x 全系 + 1.26.x 全系
 DEFAULT_ALLOWED_PROTOCOLS = sorted(PROTOCOL_VERSIONS.keys())
+
+# 1.20.x 协议号集合（beta 兼容：仅握手放行）
+PROTOCOL_120X = {589, 594, 618, 622, 630, 649, 662, 671}
 
 # 1.21.x 协议号集合（用于分类判定）
 PROTOCOL_121X = {685, 686, 712, 729, 748, 766, 776, 786, 800,
@@ -215,8 +227,8 @@ class ProtocolBridgePlugin(Plugin):
                 self._allowed.add(int(v))
             except Exception:
                 pass
-        # 默认 1540 覆盖 1.21.0(685)~1.26.65(2225) 全跨度；主判定以白名单为准
-        self._max_protocol_diff = int(cfg.get("max_protocol_diff", 1540))
+        # 默认 1700 覆盖 1.20.0(589)~1.26.65(2225) 全跨度；主判定以白名单为准
+        self._max_protocol_diff = int(cfg.get("max_protocol_diff", 1700))
 
         self._target_bytes = _PACK_S32BE(self._server_protocol)
         self._rewrite_cache = OrderedDict()
