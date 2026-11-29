@@ -698,5 +698,5 @@ class ProtocolBridgePlugin(Plugin):
 
     if PlayerQuitEvent is not None:
         @event_handler
-        def on_player_quit(self, event) -> None:
+        def on_player_quit(self, event: PlayerQuitEvent) -> None:
             self._cleanup_connection(event)
